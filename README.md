@@ -43,11 +43,11 @@ Ganz verlassen solltest du dich darauf trotzdem nicht: Die Regeln erkennen Knöp
 | Modell | Größe | Grafikspeicher | Eindruck |
 | --- | --- | --- | --- |
 | `qwen3.5:9b` | 6,6 GB | 8 GB | 1 bis 2,5 Sekunden je Schritt. Löste in den letzten Durchgängen sechs bis sieben von sieben Testaufgaben. |
-| `qwen3.5:4b` | 3,4 GB | etwa 4,2 GB | 0,3 bis 1,5 Sekunden je Schritt. Löste fünf bis sechs von sieben. Gut für kurze Aufträge, bei längeren verläuft es sich eher. |
+| `qwen3.5:4b` | 3,4 GB | etwa 4,2 GB | 0,3 bis 1,5 Sekunden je Schritt. Löste vier bis sechs von sieben. Gut für kurze Aufträge, bei längeren verläuft es sich eher. |
 
 Gemessen auf einer RTX 5060 mit 8 GB unter Linux mit Ollama 0.40, auf nachgebauten Seiten. Ohne Grafikkarte brauchte das kleine Modell auf einem schnellen Prozessor (Core Ultra 9 275HX) rund 8 Sekunden je Schritt. Hast du mehr Speicher, lade mit Ollama ein größeres Qwen-Modell und wähle es in den Einstellungen aus: Je größer, desto zuverlässiger.
 
-Lies den Bericht trotzdem kritisch. Kleine Modelle übersehen manchmal ein Angebot oder behaupten etwas, das nicht auf der Seite steht. Bei jedem Treffer steht darum der Link dabei.
+Lies den Bericht trotzdem kritisch. Kleine Modelle übersehen manchmal ein Angebot, klicken einen Knopf zu viel oder melden Erfolg, obwohl ein Schritt fehlt. Bei jedem Treffer steht darum der Link dabei.
 
 **Ein anderes Programm statt Ollama:** LM Studio (Port 1234) und llama.cpp (Port 8080) findet die Erweiterung von selbst, alles andere mit OpenAI-Schnittstelle über „Adresse der KI“. Stell dort mindestens 32768 Tokens Kontext ein. Trägst du einen Dienst im Internet ein, geht alles dorthin, was Qwen auf den Seiten sieht. Die Einstellungen warnen dann davor.
 

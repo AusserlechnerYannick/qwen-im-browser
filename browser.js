@@ -192,18 +192,34 @@ const TASTEN = {Enter: [13, '\r'], Tab: [9], Escape: [27], Backspace: [8], Delet
 export const TASTENNAMEN = Object.keys(TASTEN);
 const CAPTCHA = /recaptcha\/(api2|enterprise)\/(?!.*size=invisible)|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs|funcaptcha|geetest|captcha-delivery/;
 const LAEDT = /(?<!\p{L})(lädt|laden|geladen|loading|bitte warten|please wait|einen moment)(?!\p{L})/iu;
-const NICHTS = /(?<!\d)0 (treffer|ergebnisse|anzeigen|artikel|produkte|results|items)|(?<!\p{L})(keine (passenden )?(treffer|ergebnisse|anzeigen|artikel|produkte)|nichts gefunden|no (results|matches|items))(?!\p{L})/iu;
 const HEIMLICH = 'Passwörter, Codes und Kartendaten gibt nur der Nutzer selbst ein. Benutze den Befehl bitte.';
 const LEER = /^(chrome|edge|brave|vivaldi):\/\/(newtab|new-tab-page|vivaldi-webui\/startpage)/;
 const angegeben = x => x !== undefined && x !== null && x !== '';
 const gleich = (a, b) => a.size === b.size && [...a].every(x => b.has(x));
 
 // Die Handgriffe. Jede Methode aus gespraech.BEFEHLE bekommt ihre Angaben als Objekt und liefert Text für das Modell, bild zusätzlich ein Bild
+// „Wonach suchst du? KTM“: Kleine Modelle schreiben die Beschriftung des Suchfelds mit hinein und finden dann nichts
+export function ohneSchild(text, {art, name}) {
+  const schild = /^„(.+)“$/.exec(name)?.[1], t = text.replace(/^["„“]/, '');
+  if (!schild || !(/[?:….]$/.test(schild) || art === 'Suchfeld' && schild.includes(' ')) || !t.toLowerCase().startsWith(schild.toLowerCase())) return text;
+  return t.slice(schild.length).replace(/^["“”]?[\s:=]*/, '') || text;
+}
+
+// Nichts gefunden und viele Wörter im Suchfeld: Kleine Modelle geben dann auf, statt kürzer zu suchen
+const TREFFERLOS = /(^|[^\d.,])0 (Treffer|(Such)?ergebnisse|Anzeigen|results|matches)\b|\b(keine?|no|nichts|nothing) (?!weiter|ander|more|further|other)(\S+ ){0,2}(Treffer|(Such)?ergebnisse|Anzeigen|results|matches|gefunden|found)\b|did not match/i;
+export function zuViel(zeilen, auftrag = '') {
+  const worte = zeilen.map(z => /^\[\d+\] (?:Feld|Suchfeld) .*? = „([^“]+)“/.exec(z)?.[1].split(' ')).find(w => w?.length > 2);
+  if (!worte || !zeilen.some(z => z.length < 160 && TREFFERLOS.test(z))) return '';
+  const seine = worte.filter(w => auftrag.toLowerCase().includes(w.toLowerCase()));      // „Motorrad KTM 500“: Das erste Wort hat das Modell dazugegeben
+  return `\n(Nichts gefunden. Such mit weniger Wörtern, zum Beispiel nur „${(seine.length > 1 ? seine : worte).slice(0, 2).join(' ')}“. Alles andere kommt in die Filter oder danach in prüfe.)`;
+}
+
 export class Browser {
   constructor(v, n) {
     Object.assign(this, {v, n});
     this.rahmen = new Map();                                // Tab -> Rahmen-Kennungen (Stelle = Nummernbereich)
     this.pfade = new Map();                                 // Tab -> Weg zum Rahmen -> Kennung, vom letzten Lesen
+    this.offen = [];                                        // Treffer, die beim Scrollen dazugekommen und noch nicht geprüft sind
     this.geburt = new Map();                                // Tab -> Rahmen -> Kennung der Seite darin. Eine neue Seite zählt ihre Nummern wieder ab 1
     this.gesehen = new Map();                               // Tab -> Zeilen, die beim letzten Lesen da waren
     this.kopf = '';                                         // Tab, Titel und Adresse, die das Modell schon kennt
@@ -302,7 +318,9 @@ export class Browser {
     }
     this.wirkt = 0;
     await this.vorbereiten();
-    return this.stand();
+    const s = await this.stand() + zuViel([...this.gesehen.get(this.tab) || []], this.n.texte.join(' ')), gefragt = this.gefragt;
+    this.gefragt = false;
+    return s + (gefragt ? '\n(Die Frage ist abgeschickt, beantwortet ist sie nicht: Es ist noch offen. Schreib in den Bericht: Gefragt, die Antwort steht noch aus.)' : '');      // ganz am Ende, den Anfang überlesen kleine Modelle
   }
 
   // Was auf fast jeder Seite im Weg ist, macht das Programm selbst. Das spart dem Modell mehrere Schritte
@@ -405,7 +423,7 @@ export class Browser {
     if (this.freigegeben?.length) {                         // kleine Modelle melden sonst „gesendet“, obwohl Enter nichts abgeschickt hat, oder „Franz hat bestätigt, dass sie noch da ist“
       const da = (await this.texte()).some(t => this.freigegeben.includes(glatt(t.text)));
       if (da) this.v.meldungen.push('Der Text steht noch im Feld. Meldet die Seite nicht, dass er gesendet ist, ist er es auch nicht: Sieh nach, was fehlt, oder klick auf den Knopf zum Senden.');
-      else if (this.freigegeben.some(t => t.includes('?'))) this.v.meldungen.push('Der Nutzer hat das Abschicken erlaubt. Geantwortet hat noch niemand: Was du gefragt hast, ist noch offen. Schreib das auch so in den Bericht.');
+      else if (this.freigegeben.some(t => t.includes('?'))) this.gefragt = true;
     }
     this.freigegeben = null;
     const alt = this.gesehen.get(this.tab) || new Set(), jetzt = new Set(zeilen), tabs = await this.tabs();
@@ -417,7 +435,6 @@ export class Browser {
     kopf += `Bildschirm ${w.bild} von ${w.bilder}` + this.v.meldungen.splice(0).map(m => '\n⚠ ' + m).join('');
     if (w.fenster) kopf += '\nEin Fenster liegt über der Seite, nur das zählt gerade:';
     const neu = zeilen.filter(z => !alt.has(z));
-    if (neu.some(z => z.length < 150 && NICHTS.test(z))) kopf += '\n⚠ Nichts gefunden. Such nur mit Marke und Modell. Alles andere kommt in die Filter oder danach in prüfe.';
     if (!ganz && alt.size && neu.length < zeilen.length / 2) {
       const weg = [...alt].filter(z => !jetzt.has(z)).length;
       return kopf + (!neu.length && !weg ? '\nAuf der Seite hat sich nichts geändert.' : `\nGeändert (der Rest ist wie vorher${weg ? `, ${weg} Zeilen sind weg` : ''}):\n` + neu.join('\n').slice(0, TEIL));
@@ -571,6 +588,18 @@ export class Browser {
     return this.stand(teil, true);
   }
 
+  // Nummern der Links, die beim Scrollen nach prüfe dazugekommen sind und wie die geprüften Treffer aussehen. Das Modell übersieht sie sonst und hält alles für geprüft
+  async dazugekommen({urls, zeilen: alt}) {
+    const stamm = url => url.replace(/\?.*/, '').replace(/[^/]*\/?$/, ''), wie = new Set(urls.map(stamm)), neu = [];
+    for (const z of this.gesehen.get(this.tab) || []) {
+      const nr = !alt.has(z) && neu.length < 20 && /^\[(\d+)\] Link /.exec(z)?.[1];
+      if (!nr) continue;
+      const {link = ''} = await this.ort(nr).catch(e => { if (e instanceof Fehler) return {}; throw e; });
+      if (wie.has(stamm(link)) && !urls.includes(link)) neu.push(nr);
+    }
+    return neu;
+  }
+
   // Mehrere Treffer einer Liste nacheinander in einem eigenen Tab öffnen: liefert je {nr, titel, url, text}. Die Liste bleibt, wie sie ist
   async *treffer(nummern) {
     const ziele = [], keine = [], liste = this.tab, ohneNr = z => /^(\[|Menü: )/.test(z) ? z.replace(/\[\d+\] /g, '') : z;
@@ -660,7 +689,8 @@ export class Browser {
     const o = angegeben(nr) ? await this.ort(nr) : await this.aktiv();      // ohne Nummer: Google Docs, Zeichenprogramme. Der Klick hinein hat das unsichtbare Schreibfeld aktiviert
     if (!angegeben(nr) && !FELDER.includes(o?.art)) throw new Fehler('Es ist kein Schreibfeld aktiv. Klick zuerst hinein (nr, oder x und y auf dem Bild).');
     if (o.heimlich) throw new Fehler(HEIMLICH);
-    if (o.art !== 'Auswahl' && !FELDER.includes(o.art)) throw new Fehler(`[${nr}] ist kein Eingabefeld, sondern: ${o.art} ${o.name}.${welche}`);
+    if (o.art !== 'Auswahl' && !FELDER.includes(o.art)) throw new Fehler(`[${nr}] ist kein Eingabefeld, sondern: ${o.art} ${o.name}. Zum Anklicken: > klick ${nr}.${welche}`);
+    text = ohneSchild(text, o);
     const schon = this.n.geschickt.indexOf(glatt(text));
     if (schon >= 0 && !(await this.texte()).some(t => glatt(t.text) === glatt(text))) {      // geht das Fenster nach dem Senden von selbst zu, schickt ein kleines Modell alles nochmal
       this.n.geschickt.splice(schon, 1);

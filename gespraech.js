@@ -36,6 +36,7 @@ export const BEFEHLE = {
 };
 const LANG = ['schreib', 'tippe', 'bitte', 'notiere', 'fertig'];      // ihr Text darf über mehrere Zeilen gehen
 const BLIND = ['klicken', 'schreiben', 'taste', 'pruefen', 'hochladen', 'fertig'];      // brauchen Nummern der Seite, die das Modell gerade sieht
+const LIEST = ['oeffnen', 'lesen', 'pruefen', 'bild', 'websuche', 'konsole', 'warten', 'scrollen', 'tabBefehl'];      // ihr Ergebnis kennt das Modell erst nach seiner Antwort
 const OHNE_SEITE = ['lesen', 'bild', 'konsole', 'notieren'];      // danach muss man die Seite nicht nochmal zeigen
 const ZEILE = new RegExp(`^[ \\t]*>[ \\t]*(${Object.keys(BEFEHLE).join('|')})(?![\\p{L}\\p{N}_])[ \\t:]*`, 'gimu');
 
@@ -51,7 +52,8 @@ export function zerlegen(text, ende = true) {
   for (const [i, m] of stellen.entries()) {
     const wort = m[1].toLowerCase(), naechster = stellen[i + 1], rest = text.slice(m.index + m[0].length, naechster && wort !== 'fertig' ? naechster.index : undefined);
     if (!ende && (wort === 'fertig' || !naechster && (LANG.includes(wort) || !rest.includes('\n')))) break;
-    befehle.push([wort, (LANG.includes(wort) ? rest : rest.split('\n')[0]).trim()]);
+    const angabe = (LANG.includes(wort) ? rest : rest.split('\n')[0]).trim();
+    befehle.push([wort, wort === 'fertig' && /^bericht\W*$/i.test(angabe) ? '' : angabe]);      // „> fertig BERICHT“ ist abgeschrieben, keine Antwort
     if (wort === 'fertig') break;                           // alles danach gehört zum Bericht
   }
   return {gedanke: text.slice(0, stellen[0]?.index).trim(), befehle};
@@ -154,10 +156,20 @@ export function kuerzen(msgs, notizen = '') {
 
 const nachricht = (text, bilder = []) => ({role: 'user', content: bilder.length ? [...bilder.map(url => ({type: 'image_url', image_url: {url}})), {type: 'text', text}] : text});
 
+// Wie oft sich die letzten Schritte wiederholen, auch im Wechsel (A B A B …)
+export function runden(verlauf) {
+  const block = (p, n) => JSON.stringify(verlauf.slice(verlauf.length - p * (n + 1), verlauf.length - p * n));
+  return Math.max(...[1, 2, 3, 4].map(p => {
+    let n = 1;
+    while (verlauf.length >= p * (n + 1) && block(p, n) === block(p, 0)) n++;
+    return n;
+  }));
+}
+
 export class Gespraech {
   constructor(n, v, msgs = []) { Object.assign(this, {n, v, msgs}); }
 
-  // Eine Runde mit dem Modell. tun(Wort, Rest) läuft, sobald ein Befehl vollständig dasteht. Das Modell schreibt währenddessen weiter. Bei true ist Schluss.
+  // Eine Runde mit dem Modell. tun(Wort, Rest, Gedanke davor) läuft, sobald ein Befehl vollständig dasteht. Das Modell schreibt währenddessen weiter. Bei true ist Schluss.
   // Ein Zwischenruf bricht nur ab, solange noch kein Zeichen da ist: Nach einer halben Antwort läse das Modell alles neu ein
   async fragen(msgs, {laenge = 2500, tun} = {}) {
     const {n} = this, ab = new AbortController();
@@ -167,9 +179,8 @@ export class Gespraech {
       const {gedanke, befehle} = tun ? zerlegen(text, ende) : {befehle: []};
       for (let [wort, rest] of befehle.slice(getan)) {
         if (schluss) return;
-        if (wort === 'fertig' && /^bericht\W*$/i.test(rest)) rest = '';
         if (!getan++ && gedanke) n.zeigen(gedanke.slice(0, 300));
-        schluss = await tun(wort, rest || (wort === 'bitte' || wort === 'fertig' && gedanke.length > 150) && gedanke || '');      // der Bericht steht manchmal vor fertig
+        schluss = await tun(wort, rest || (wort === 'bitte' || wort === 'fertig' && gedanke.length > 150) && gedanke || '', gedanke);      // der Bericht steht manchmal vor fertig
       }
     };
     n.wecker.add(wecken);
@@ -209,7 +220,7 @@ export class Gespraech {
   }
 
   async arbeiten(b, auftrag, bilder) {
-    const {n, msgs} = this, gleich = new Map();
+    const {n, msgs} = this, verlauf = [];
     if (!msgs.length) msgs.push({role: 'system', content: REGELN + (this.ki.sieht ? '' : '\n\nDu kannst keine Bilder sehen: Der Befehl bild geht nicht.')});
     let text = `${AUFTRAG}${new Date().toLocaleDateString('de-AT')}. ${await b.tabBefehl({aktion: 'liste'})})\n\nAuftrag: ${auftrag}`;
     // Gleich mitgeben, was dort steht, und bei leerem Tab die Adresse aus dem Auftrag öffnen: spart den ersten Schritt
@@ -221,24 +232,32 @@ export class Gespraech {
       } catch (e) { if (!(e instanceof Fehler)) throw e; }
     }
     msgs.push(nachricht(text, bilder));
-    let stumm = false;
+    let stumm = false, leer = 0;
     for (let schritt = 0; schritt < MAX_SCHRITTE; schritt++) {
       for (let r; r = n.rufe.shift();) msgs.push(nachricht(GERUFEN + r.text, r.bilder));
       const getan = [], erg = [], neue = [];
-      let bericht = null, zeigen = false, gescheitert = false, woanders = false;
+      let bericht = null, zeigen = false, gescheitert = false, woanders = false, ungesehen = false;
       const wo = () => this.v.api('tabs.get', b.tab).then(t => t.url, () => ''), start = await wo();
+      const link = nr => b.ort(nr).then(o => o.link, e => { if (e instanceof Fehler) return ''; throw e; });      // ein Menü-Link, der auf der neuen Seite noch derselbe ist
       b.merken();
-      const {text: sagt, tokens} = await this.fragen(msgs, {tun: async (wort, rest) => {      // ein Schritt, sofort ausgeführt. erg sammelt, was das Modell danach darüber erfährt
+      const {text: sagt, tokens} = await this.fragen(msgs, {tun: async (wort, rest, gedanke) => {      // ein Schritt, sofort ausgeführt. erg sammelt, was das Modell danach darüber erfährt
+        if (wort === 'öffne' && /^\[?\d+\]?$/.test(rest)) wort = 'klick';      // „öffne 10“ meint den Link [10], nicht die Adresse 0.0.0.10
         getan.push([wort, rest]);
         if (n.rufe.length || gescheitert) erg.push(`${wort} ${rest.slice(0, 40)}: ${n.rufe.length ? RUF : 'Nicht ausgeführt, weil der Schritt davor nicht ging.'}`);
-        else if (woanders && BLIND.includes(BEFEHLE[wort][0])) {      // auch fertig: Es behauptet sonst Erfolg, bevor es ihn gesehen hat
+        else if (woanders && BLIND.includes(BEFEHLE[wort][0]) && !(wort === 'klick' && await link(rest))) {      // auch fertig: Es behauptet sonst Erfolg, bevor es ihn gesehen hat
           gescheitert = true;
           erg.push(`${wort} ${rest.slice(0, 40)}: Nicht ausgeführt, der Schritt davor hat eine andere Seite geöffnet. Sieh sie dir zuerst an.`);
-        } else if (wort === 'fertig' && !rest) erg.push('Da fehlt deine Antwort. Der Nutzer sieht nur, was hinter fertig steht. Schreib sie dorthin.');
-        else if (wort === 'fertig') bericht = rest;
+        } else if (wort === 'fertig' && !rest && !(leer++ && gedanke)) erg.push(`Da fehlt deine Antwort. Der Nutzer sieht nur, was hinter fertig steht. Schreib das Ergebnis dorthin, in ganzen Sätzen. Sein Auftrag war: ${auftrag.slice(0, 1000)}`);
+        else if (wort === 'fertig' && ungesehen) erg.push('fertig: Nicht ausgeführt. Sieh dir zuerst an, was dabei herausgekommen ist.');
+        else if (wort === 'fertig' && b.offen.length) {      // sonst heißt es „alle geprüft“, obwohl die Hälfte fehlt
+          erg.push(`Diese Treffer kamen erst beim Scrollen dazu und sind noch nicht geprüft: [${b.offen.join('] [')}]. Prüf sie. Kommt keiner davon in Frage, schreib fertig nochmal.`);
+          b.offen = [];
+        } else if (wort === 'fertig') bericht = rest || gedanke;      // beim zweiten Mal gilt, was davor steht: Oft ist das schon die Antwort
         else {
+          if (['oeffnen', 'klicken', 'schreiben', 'taste', 'websuche', 'tabBefehl'].includes(BEFEHLE[wort][0])) b.offen = [];      // es geht woanders weiter
           const {text: t, bild, gut} = await this.ausfuehren(b, wort, rest);
           gescheitert = !gut;
+          ungesehen ||= gut && LIEST.includes(BEFEHLE[wort][0]);
           woanders ||= gut && ['klicken', 'taste'].includes(BEFEHLE[wort][0]) && await wo() !== start;      // sonst sucht es zweimal, ohne die ersten Treffer je zu sehen
           zeigen ||= gut && !OHNE_SEITE.includes(BEFEHLE[wort][0]) && !t.startsWith('Tabs:');
           if (t) erg.push(t);
@@ -263,28 +282,34 @@ export class Gespraech {
       }
       stumm = false;
       if (zeigen) {                                         // erst jetzt: Was die Schritte dazwischen kurz bewirkt haben, kostet nur Lesezeit
-        try { erg.push(await b.nachsehen()); } catch (e) {
+        try {
+          erg.push(await b.nachsehen());
+          if (b.geprueft) b.offen = await b.dazugekommen(b.geprueft);
+          if (b.geprueft && b.offen.length) erg.push(`(Beim Scrollen sind Treffer dazugekommen, die noch nicht geprüft sind: [${b.offen.join('] [')}]. Prüf sie auch.)`);
+        } catch (e) {
           if (e instanceof Abbruch) throw e;
           erg.push(`Ging nicht: ${e.message}`);
         }
       }
-      const s = JSON.stringify([getan, erg]), oft = (gleich.get(s) || 0) + 1;
-      gleich.set(s, oft);
+      b.geprueft = null;
+      const s = JSON.stringify([woanders || getan, erg]).replace(/\[\d+\]/g, '[]');      // auf einer neuen Seite sind die Nummern jedes Mal andere
+      verlauf.push(s);
+      const oft = Math.max(runden(verlauf), gescheitert || erg.at(-1)?.endsWith('hat sich nichts geändert.') ? verlauf.filter(x => x === s).length : 0);
       if (oft === 3) erg.push('(Das war dreimal dasselbe ohne Fortschritt. Geh einen anderen Weg, z. B. bild, websuche oder eine andere Seite.)');
-      if (oft === 5) return this.schluss(erg.join('\n'));
+      if (oft === 5) return this.schluss(erg.join('\n'), auftrag);
       msgs.push({role: 'user', content: erg.join('\n')});
-      for (const bild of neue) msgs.push(nachricht('(Das Bild. Zum Klicken darauf: klick bei X Y, von 0 bis 1000.)', [bild]));
+      for (const bild of neue) msgs.push(nachricht('(Das Bild. Steht darauf schon die Antwort, dann: > fertig und die Antwort. Zum Klicken darauf: klick bei X Y, von 0 bis 1000.)', [bild]));
       if (tokens > this.ki.kontext * 0.7) {
         kuerzen(msgs, n.notizblock());
         b.gesehen.clear();                                  // die ganze Seite steht nicht mehr da, also nicht nur Änderungen zeigen
       }
     }
-    return this.schluss('');
+    return this.schluss('', auftrag);
   }
 
   // Es dreht sich im Kreis: keine Schritte mehr, aber sagen, was es bis hierher weiß
-  async schluss(davor) {
-    this.msgs.push({role: 'user', content: `${davor}\n(Schluss, so geht es nicht weiter. Schreib nur noch den Bericht an den Nutzer: was du gefunden oder getan hast und was offen blieb.)`});
+  async schluss(davor, auftrag) {
+    this.msgs.push({role: 'user', content: `${davor}\n(Schluss, so geht es nicht weiter. Keine Befehle mehr: Sag dem Nutzer in ganzen Sätzen, was du gefunden oder getan hast und was offen blieb. Sein Auftrag war: ${auftrag.slice(0, 1000)})`});
     const {text} = await this.fragen(this.msgs), {gedanke, befehle} = zerlegen(text);
     this.msgs.push({role: 'assistant', content: text || '…'});
     return befehle.find(([w]) => w === 'fertig')?.[1] || gedanke || 'Ich komme hier nicht weiter.';
@@ -309,10 +334,11 @@ export class Gespraech {
       kette = p.catch(() => {});
       aus.push([e, p]);
     }
+    b.geprueft = {urls: aus.map(([e]) => e.url), zeilen: b.gesehen.get(b.tab) || new Set()};
     try { await b.scrollen({richtung: 'ende'}); } catch (e) { if (!(e instanceof Fehler)) throw e; }      // lädt oft Treffer nach, die das Modell sonst übersieht. Was dazukommt, sieht es danach
     const zeilen = [];
     for (const [e, p] of aus) zeilen.push(`[${e.nr}] ${await p} | ${e.titel.slice(0, 80)} | ${e.url}`);
-    return zeilen.join('\n') + '\n(Was passt, ist schon notiert. Stehen unten jetzt neue Treffer oder gibt es eine nächste Seite, prüf die auch.)';
+    return zeilen.join('\n') + '\n(Was passt, ist schon notiert. Gibt es eine nächste Seite, prüf die auch.)';
   }
 
   // Ein Befehl. Liefert {text für das Modell, bild, gut: ging es}

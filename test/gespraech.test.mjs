@@ -1,8 +1,8 @@
 // Versteht das Programm, was das Modell schreibt? Und bleibt beim Kürzen das Wichtige stehen?
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AUFTRAG, BEFEHLE, GERUFEN, REGELN, angaben, kuerzen, nachrechnen, zerlegen} from '../gespraech.js';
-import {Browser} from '../browser.js';
+import {AUFTRAG, BEFEHLE, GERUFEN, REGELN, angaben, kuerzen, nachrechnen, runden, zerlegen} from '../gespraech.js';
+import {Browser, ohneSchild, zuViel} from '../browser.js';
 
 const befehle = (t, ende) => zerlegen(t, ende).befehle;
 
@@ -19,6 +19,7 @@ test('Während es noch schreibt, gilt nur, was sicher fertig ist', () => {
   assert.deepEqual(befehle('> schreib 7 Servus,\nist sie da?\n', false), []);
   assert.deepEqual(befehle('> schreib 7 Servus,\nist sie da?\n> klick 9', false), [['schreib', '7 Servus,\nist sie da?']]);
   assert.deepEqual(befehle('> fertig a\n> bild\n', false), []);
+  assert.deepEqual([befehle('> fertig BERICHT'), befehle('> fertig Bericht: Sie ist blau')], [[['fertig', '']], [['fertig', 'Bericht: Sie ist blau']]]);
 });
 
 test('Angaben', () => {
@@ -43,6 +44,22 @@ test('Das Programm rechnet Zahlen der Seite gegen die Grenzen im Auftrag', () =>
     ['bis 150 Betriebsstunden', '165 Std.', '165 Std. liegt über 150 Betriebsstunden: nicht erfüllt'], ['ab 70 m²', '72,5 m²', '72,5 m² liegt über 70 m²: erfüllt'], ['bis 800 €', '1.299,00 €', '1.299,00 € liegt über 800 €: nicht erfüllt'],
     ['bis 20 km', '12 km/h', ''], ['bis 90 PS', 'Baujahr 2017\nPS stark', '']]) assert.equal(nachrechnen(auftrag, 'x\n' + seite), soll && `\n\nSchon nachgerechnet: ${soll}.`, auftrag);
   assert.ok(nachrechnen('KTM', 'x', 'Suche KTM 500').includes('ein Gesuch') && !nachrechnen('KTM', 'x', 'Suchmaschine KTM'));
+});
+
+test('Kreise fallen auf, auch im Wechsel', () => {
+  for (const [v, soll] of [['', 1], ['a', 1], ['ab', 1], ['xaaa', 3], ['xababab', 3], ['abcabc', 2], ['abacadae', 1], ['bababababa', 5]]) assert.equal(runden([...v]), soll, v);
+});
+
+test('Hilfen beim Suchen', () => {
+  const feld = {art: 'Feld', name: '„Wonach suchst du?“'};
+  for (const [text, o, soll] of [['Wonach suchst du? KTM 500', feld, 'KTM 500'], ['„wonach suchst du?“ = KTM', feld, 'KTM'], ['KTM', feld, 'KTM'], ['Wonach suchst du?', feld, 'Wonach suchst du?'],
+    ['Suche nach Marke BMW', {art: 'Suchfeld', name: '„Suche nach Marke“'}, 'BMW'], ['Suche Wohnung', {art: 'Suchfeld', name: '„Suche“'}, 'Suche Wohnung'],
+    ['Deine Nachricht kam an', {art: 'Textfeld', name: '„Deine Nachricht“'}, 'Deine Nachricht kam an'], ['x', {art: 'Feld', name: '(ohne Beschriftung)'}, 'x']]) assert.equal(ohneSchild(text, o), soll);
+  const seite = (suche, zeile) => zuViel([`[2] Feld „Wonach suchst du?“ = „${suche}“`, zeile]);
+  for (const z of ['# 0 Treffer für „KTM“', 'Keine Ergebnisse', 'Es wurden keine passenden Artikel gefunden.', 'No results found', 'Leider nichts gefunden']) assert.ok(seite('KTM EXC 500ccm', z).includes('nur „KTM EXC“'), z);
+  for (const z of ['10 Treffer', '1.000 Ergebnisse', 'Keine weiteren Treffer', 'Keine weiteren Ergebnisse gefunden', 'Warenkorb: 0 Artikel']) assert.equal(seite('KTM EXC 500ccm', z), '', z);
+  assert.equal(seite('KTM EXC', '0 Treffer'), '');
+  assert.ok(zuViel(['[2] Suchfeld „Suche“ = „Motorrad KTM 500 EXC-F“', '0 Treffer'], 'Frag den Verkäufer der KTM 500 EXC-F').includes('nur „KTM 500“'));
 });
 
 test('Kürzen lässt Aufträge und Zwischenrufe stehen', () => {

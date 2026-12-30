@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Qwen im Browser",
-  "version": "1.0",
+  "version": "1.0.1",
   "description": "Eine KI auf deinem eigenen PC bedient den Browser: Seitenleiste öffnen, Aufgabe schreiben, zusehen.",
   "homepage_url": "https://github.com/AusserlechnerYannick/qwen-im-browser",
   "minimum_chrome_version": "125",
