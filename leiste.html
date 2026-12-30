@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Qwen</title>
+<style>
+:root{color-scheme:light dark;--grund:light-dark(#f7f8fc,#191c27);--karte:light-dark(#fff,#242938);--text:light-dark(#1b2030,#eef0f7);--matt:light-dark(#5d6479,#a3aac0);
+  --linie:light-dark(#d9ddea,#373e52);--blau:light-dark(#3563e0,#7fa4ff);--aufblau:light-dark(#fff,#0f1424);--warn:light-dark(#a04a00,#ffb46b)}
+*{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column;font:14px/1.5 system-ui;background:var(--grund);color:var(--text)}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--linie)}header img{width:22px;height:22px}header h1{font-size:15px;margin:0;flex:1}
+button{font:inherit;border:1px solid var(--linie);background:var(--karte);color:var(--text);border-radius:9px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--blau)}button:disabled{opacity:.5;cursor:default}button.stark{background:var(--blau);color:var(--aufblau);border-color:var(--blau)}
+:focus-visible{outline:2px solid var(--blau);outline-offset:2px}
+main{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.nutzer{align-self:flex-end;max-width:88%;background:var(--karte);border:1px solid var(--linie);border-radius:14px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.qwen{overflow-wrap:anywhere}.qwen>:first-child{margin-top:0}.qwen>:last-child{margin-bottom:0}.qwen ul,.qwen ol{padding-left:20px;margin:6px 0}.qwen p{margin:6px 0}.qwen h2{font-size:15px;margin:12px 0 4px}
+.qwen a{color:var(--blau)}.qwen table{border-collapse:collapse;display:block;overflow-x:auto;margin:6px 0}.qwen td{border:1px solid var(--linie);padding:4px 8px;vertical-align:top}.qwen tr:first-child{font-weight:600}pre{background:var(--karte);border:1px solid var(--linie);border-radius:9px;padding:9px;overflow-x:auto}img.bild{max-width:100%;border:1px solid var(--linie);border-radius:9px;display:block}
+details{color:var(--matt);font-size:12.5px}summary{cursor:pointer}details div{padding:2px 0 2px 14px}
+.frage{border:2px solid var(--blau);background:var(--karte);border-radius:12px;padding:12px}.frage h2{font-size:14.5px;margin:0 0 6px}.frage p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 10px;max-height:45vh;overflow-y:auto}
+.frage div{display:flex;gap:8px;flex-wrap:wrap}.frage.zu{border:1px solid var(--linie);color:var(--matt)}.fehler{color:var(--warn)}
+#leer{margin:auto;text-align:center;color:var(--matt);max-width:30ch}#start{margin:auto 0}#leer:has(+#start){display:none}#start button{display:block;width:100%;text-align:left;margin:8px 0}#start small,#einst small{display:block;color:var(--matt)}#start progress{width:100%}#start a{color:var(--blau)}
+#einst{display:grid;gap:10px;padding:12px;border-bottom:1px solid var(--linie);background:var(--karte)}#einst input,#einst select{display:block;width:100%;margin-top:3px;font:inherit;padding:6px 8px;border:1px solid var(--linie);border-radius:9px;background:var(--grund);color:var(--text)}#einst .warnung{color:var(--warn);margin:0}
+footer{border-top:1px solid var(--linie);padding:10px 12px}#stand{color:var(--matt);font-size:12.5px;min-height:19px}
+form{display:flex;flex-direction:column;gap:8px;border:1px solid var(--linie);background:var(--karte);border-radius:14px;padding:8px 10px}form:focus-within{border-color:var(--blau)}
+textarea{border:0;background:none;color:inherit;font:inherit;resize:none;outline:0;width:100%;max-height:35vh;field-sizing:content;min-height:42px}form div{display:flex;gap:8px;align-items:center}
+#bilder{flex:1;flex-wrap:wrap}#bilder img{height:38px;border-radius:6px;cursor:pointer}[hidden]{display:none!important}
+</style></head><body>
+<header><img src="symbol-48.png" alt=""><h1>Qwen</h1><button id="zahnrad" aria-expanded="false" aria-controls="einst">Einstellungen</button><button id="neu" title="Neue Unterhaltung anfangen">Neu</button></header>
+<section id="einst" aria-label="Einstellungen" hidden>
+<label>Modell<select id="modell"></select></label>
+<label>Adresse der KI<input id="adresse" type="url" placeholder="automatisch: Ollama, LM Studio, llama.cpp" spellcheck="false"><small>Nur nötig, wenn sie auf einem anderen PC oder Port läuft.</small></label>
+<label>Schlüssel<input id="schluessel" type="password" autocomplete="off"><small>Nur für Dienste im Internet.</small></label>
+<p class="warnung" id="warnung" hidden>Diese KI läuft nicht auf deinem PC: Alles, was Qwen auf Webseiten sieht, geht an diesen Dienst.</p>
+<button type="button" id="vergessen">Erlaubte Seiten vergessen</button></section>
+<main id="verlauf" role="log" aria-live="polite" aria-label="Unterhaltung"></main>
+<footer><div id="stand" role="status"></div>
+<form id="f"><textarea id="text" rows="2" aria-label="Aufgabe für Qwen" placeholder="Was soll Qwen im Browser machen?"></textarea>
+<div><div id="bilder"></div><input type="file" id="datei" accept="image/*" multiple hidden><button type="button" id="klammer" title="Bild anhängen (oder einfügen mit Strg+V)">Bild</button>
+<button type="button" id="stopp" title="Anhalten (Esc)" hidden>Stopp</button><button class="stark" id="senden">Senden</button></div></form></footer>
+<script type="module" src="leiste.js"></script></body></html>
